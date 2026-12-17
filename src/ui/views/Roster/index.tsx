@@ -1,0 +1,617 @@
+import { useState } from "react";
+import { dropdownOptions } from "../../hooks/useDropdownOptions.tsx";
+import { arrayMove } from "@dnd-kit/sortable";
+import { PLAYER, WEBSITE_ROOT } from "../../../common/constants.ts";
+import { DataTable } from "../../components/DataTable/index.tsx";
+import { MoreLinks } from "../../components/MoreLinks.tsx";
+import useTitleBar from "../../hooks/useTitleBar.tsx";
+import { helpers } from "../../util/helpers.ts";
+import { showNotification } from "../../util/showNotification.ts";
+import { toWorker } from "../../util/toWorker.ts";
+import { getCols } from "../../../common/getCols.ts";
+import { useLocal } from "../../util/local.ts";
+import PlayingTime, { ptModifiers } from "./PlayingTime.tsx";
+import TopStuff from "./TopStuff.tsx";
+import type { Phase, View } from "../../../common/types.ts";
+import { wrappedContract } from "../../components/contract.tsx";
+import type {
+	DataTableRow,
+	SortBy,
+} from "../../components/DataTable/index.tsx";
+import { wrappedPlayerNameLabels } from "../../components/PlayerNameLabels.tsx";
+import { wrappedMood } from "../../components/Mood.tsx";
+import {
+	ratingWithChangeCol,
+	wrappedRatingWithChange,
+} from "../../components/RatingWithChange.tsx";
+import type { BulkAction } from "../../components/DataTable/BulkActions.tsx";
+import { groupByUnique } from "../../../common/utils.ts";
+import { CountryFlag } from "../../components/CountryFlag.tsx";
+import { wrappedSafeHtml } from "../../components/SafeHtml.tsx";
+import { HelpPopover } from "../../components/HelpPopover.tsx";
+import { showUndoNotification } from "../../components/UndoNotification.tsx";
+import { bySport } from "../../../common/sportFunctions.ts";
+import { AsyncButton } from "../../components/AsyncButton.tsx";
+import { wrappedActionCell } from "../../components/wrappedActionCell.ts";
+
+const handleRelease = async (
+	p: View<"roster">["players"][number],
+	phase: Phase,
+	season: number,
+) => {
+	const justDrafted = helpers.justDrafted(p, phase, season);
+
+	const response = await toWorker("main", "releasePlayer", {
+		pids: [p.pid],
+	});
+	if (typeof response === "string") {
+		showNotification({
+			type: "error",
+			text: response,
+		});
+	} else if (typeof response === "number") {
+		showUndoNotification({
+			actionName: "release",
+			undoKey: response,
+			title: (
+				<>
+					Released {p.firstName} {p.lastName}
+					<br />
+					{justDrafted ? (
+						<span className="text-success">Non-guaranteed rookie contract</span>
+					) : (
+						<span className="text-danger">
+							Owed money through {p.contract.exp}
+						</span>
+					)}
+				</>
+			),
+		});
+	}
+};
+
+const Roster = ({
+	editable,
+	luxuryTaxAmount,
+	maxRosterSize,
+	minPayrollAmount,
+	numPlayersOnCourt,
+	payroll,
+	players,
+	playoffs,
+	playoffsByConf,
+	season,
+	showSpectatorWarning,
+	showRelease,
+	showTradeFor,
+	showTradingBlock,
+	stats,
+	t,
+	tid,
+	usePts,
+}: View<"roster">) => {
+	const [sortedPids, setSortedPids] = useState<number[] | undefined>(undefined);
+	const [activeTab, setActiveTab] = useState<"roster" | "strategy">("roster");
+	const [prevPlayers, setPrevPlayers] = useState(players);
+	const {
+		challengeNoRatings,
+		gender,
+		phase,
+		salaryCapType,
+		season: currentSeason,
+		userTid,
+	} = useLocal([
+		"challengeNoRatings",
+		"gender",
+		"phase",
+		"salaryCapType",
+		"season",
+		"userTid",
+	]);
+
+	useTitleBar({
+		title: "Roster",
+		dropdown: {
+			fields: [
+				{ key: "team", options: { type: "teams" }, value: tid },
+				{ key: "season", options: { type: "seasons" }, value: season },
+				{
+					key: "playoffs",
+					label: "Regular season or playoffs",
+					options: dropdownOptions.playoffsCombined,
+					value: playoffs,
+				},
+			],
+			view: "roster",
+		},
+		moreInfoSeason: season,
+		moreInfoTid: tid,
+	});
+
+	if (players !== prevPlayers) {
+		setSortedPids(undefined);
+		setPrevPlayers(players);
+	}
+
+	// Use the result of drag and drop to sort players, before the "official" order comes back as props
+	let playersSorted: typeof players;
+	if (sortedPids !== undefined) {
+		const playersByPid = groupByUnique(players, "pid");
+		playersSorted = sortedPids
+			.map((pid) => playersByPid[pid])
+			.filter((p) => p !== undefined);
+	} else {
+		playersSorted = players;
+	}
+
+	const profit = t.seasonAttrs !== undefined ? t.seasonAttrs.profit : 0;
+
+	const showMood = season === currentSeason;
+
+	const cols = getCols(
+		[
+			"Name",
+			"Pos",
+			"Age",
+			"Ovr",
+			"Pot",
+			"Contract",
+			"stat:yearsWithTeam",
+			"Country",
+			...stats.map((stat) => `stat:${stat}`),
+			...(editable ? ["PT"] : []),
+			...(showMood ? ["Mood"] : []),
+			...(showRelease ? ["Release"] : []),
+			...(showTradeFor || showTradingBlock ? ["Trade"] : []),
+			"Acquired",
+		],
+		{
+			Country: {
+				title: "",
+				desc: "Country",
+			},
+			// Left aligned to match its neighbors Pos and Ovr
+			Age: {
+				align: "left",
+			},
+			Ovr: ratingWithChangeCol,
+			Pot: ratingWithChangeCol,
+			PT: {
+				titleReact: (
+					<>
+						PT{" "}
+						<HelpPopover title="Playing time modifier">
+							<p>
+								Your coach will divide up playing time based on ability and
+								stamina. If you want to influence{" "}
+								{helpers.pronoun(gender, "his")} judgement, your options are:
+							</p>
+							<table className="mb-3">
+								{ptModifiers.map((info) => {
+									return (
+										<tr key={info.ptModifier} style={info.style}>
+											<td className="px-1">{info.text}</td>
+											<td className="px-1">{info.title}</td>
+										</tr>
+									);
+								})}
+							</table>
+							<p className="text-danger">
+								<b>Warning:</b> be careful increasing playing time! Players play
+								worse when they are tired.
+							</p>
+						</HelpPopover>
+					</>
+				),
+			},
+			Mood: {
+				titleReact: (
+					<>
+						Mood{" "}
+						<HelpPopover title="Player mood">
+							See{" "}
+							<a
+								href={`https://${WEBSITE_ROOT}/manual/player-mood/`}
+								target="_blank"
+							>
+								the manual
+							</a>{" "}
+							for more info about player mood.
+						</HelpPopover>
+					</>
+				),
+			},
+			Release: {
+				titleReact: (
+					<>
+						Release{" "}
+						<HelpPopover title="Release player">
+							<p>
+								To free up a roster spot, you can release a player from your
+								team. You will still have to pay{" "}
+								{helpers.pronoun(gender, "his")} salary (and have it count
+								against the salary cap) until {helpers.pronoun(gender, "his")}{" "}
+								contract expires (you can view your released players' contracts
+								in your{" "}
+								<a href={helpers.leagueUrl(["team_finances"])}>Team Finances</a>
+								).
+							</p>
+							{salaryCapType === "soft" ? (
+								<p>
+									However, if you just drafted a player and the regular season
+									has not started yet, {helpers.pronoun(gender, "his")} contract
+									is not guaranteed and you can release{" "}
+									{helpers.pronoun(gender, "him")} for free.
+								</p>
+							) : null}
+						</HelpPopover>
+					</>
+				),
+			},
+		},
+	);
+
+	// Sort by pos for non-basketball sports
+	const defaultSortCol = 1;
+
+	const rows: DataTableRow<"player">[] = playersSorted.map((p, i) => {
+		const showRatings = !challengeNoRatings || p.tid === PLAYER.RETIRED;
+		const nextPlayer = playersSorted[i + 1];
+
+		return {
+			key: p.pid,
+			metadata: {
+				type: "player",
+				pid: p.pid,
+				season,
+				playoffs,
+			},
+			classNames: ({ isDragged, isFiltered, sortBys }) => ({
+				separator:
+					!isDragged &&
+					(!isFiltered || __SPORT !== "basketball") &&
+					(sortBys === undefined ||
+						(__SPORT !== "basketball" &&
+							sortBys.length === 1 &&
+							sortBys[0]![0] === defaultSortCol)) &&
+					((__SPORT === "basketball" &&
+						i === numPlayersOnCourt - 1 &&
+						season === currentSeason) ||
+						(__SPORT !== "basketball" &&
+							nextPlayer !== undefined &&
+							p.ratings.pos !== nextPlayer.ratings.pos)),
+				"table-danger": p.hof,
+				"table-info": p.tid === tid && season !== currentSeason,
+			}),
+			data: [
+				wrappedPlayerNameLabels({
+					pid: p.pid,
+					injury: p.injury,
+					jerseyNumber: p.stats.jerseyNumber,
+					season,
+					skills: p.ratings.skills,
+					defaultWatch: p.watch,
+					firstName: p.firstName,
+					firstNameShort: p.firstNameShort,
+					lastName: p.lastName,
+					awards: p.awards,
+					neverShowCountry: true,
+				}),
+				p.ratings.pos,
+				p.age,
+				showRatings
+					? wrappedRatingWithChange(p.ratings.ovr, p.ratings.dovr)
+					: null,
+				showRatings
+					? wrappedRatingWithChange(p.ratings.pot, p.ratings.dpot)
+					: null,
+				p.contract.amount > 0 ? wrappedContract(p, { season }) : null,
+				playoffs === "playoffs" ? null : p.stats.yearsWithTeam,
+				{
+					value: (
+						<>
+							<a
+								href={helpers.leagueUrl([
+									"frivolities",
+									"most",
+									"country",
+									window.encodeURIComponent(helpers.getCountry(p.born.loc)),
+								])}
+							>
+								<CountryFlag country={p.born.loc} />
+							</a>
+						</>
+					),
+					sortValue: p.born.loc,
+					searchValue: p.born.loc,
+				},
+				...stats.map((stat) => helpers.roundStat(p.stats[stat], stat)),
+				...(editable
+					? [wrappedActionCell(<PlayingTime p={p} userTid={userTid} />)]
+					: []),
+				...(showMood
+					? [
+							wrappedMood({
+								defaultType: "current",
+								maxWidth: true,
+								p,
+							}),
+						]
+					: []),
+				...(showRelease
+					? [
+							wrappedActionCell(
+								<AsyncButton
+									className="btn btn-light-bordered btn-xs"
+									disabled={!p.canRelease}
+									onClick={() => handleRelease(p, phase, currentSeason)}
+								>
+									Release
+								</AsyncButton>,
+							),
+						]
+					: []),
+				...(showTradeFor || showTradingBlock
+					? [
+							wrappedActionCell(
+								<button
+									className="btn btn-light-bordered btn-xs"
+									disabled={p.untradable}
+									onClick={() => {
+										if (showTradeFor) {
+											toWorker("actions", "tradeFor", { pid: p.pid });
+										} else {
+											toWorker("actions", "addToTradingBlock", {
+												pids: [p.pid],
+											});
+										}
+									}}
+								>
+									{showTradeFor ? "Trade for" : "Trade away"}
+								</button>,
+							),
+						]
+					: []),
+				wrappedSafeHtml(p.latestTransaction),
+			],
+		};
+	});
+
+	return (
+		<>
+			<MoreLinks type="team" page="roster" tid={tid} season={season} />
+
+			<TopStuff
+				currentSeason={currentSeason}
+				editable={editable}
+				luxuryTaxAmount={luxuryTaxAmount}
+				minPayrollAmount={minPayrollAmount}
+				openRosterSpots={maxRosterSize - players.length}
+				playoffsByConf={playoffsByConf}
+				season={season}
+				payroll={payroll}
+				profit={profit}
+				showTradeFor={showTradeFor}
+				showTradingBlock={showTradingBlock}
+				t={t}
+				tid={tid}
+				usePts={usePts}
+			/>
+
+			{editable && __SPORT === "basketball" ? (
+				<ul className="nav nav-tabs mb-3">
+					<li className="nav-item">
+						<button
+							type="button"
+							className={`nav-link${activeTab === "roster" ? " active" : ""}`}
+							onClick={() => setActiveTab("roster")}
+						>
+							Roster
+						</button>
+					</li>
+					<li className="nav-item">
+						<button
+							type="button"
+							className={`nav-link${activeTab === "strategy" ? " active" : ""}`}
+							onClick={() => setActiveTab("strategy")}
+						>
+							Team Strategy
+						</button>
+					</li>
+				</ul>
+			) : null}
+
+			{editable && __SPORT === "basketball" && activeTab === "strategy" ? (
+				<div className="card mb-3">
+					<div className="card-body">
+						<h2 className="h4">Team Strategy</h2>
+						<p className="text-body-secondary">
+							These settings affect shot selection and team behavior in future simulations. 50 is neutral.
+						</p>
+						{([
+							["threePointRate", "3-point rate"],
+							["defensiveAggressiveness", "Defensive aggressiveness"],
+							["ballMovement", "Ball movement"],
+							["coachingQuality", "Coaching quality"],
+							["discipline", "Discipline"],
+							["development", "Player development"],
+						] as const).map(([key, label]) => {
+							const value = t[key] ?? 50;
+							return (
+								<div className="row align-items-center mb-2" key={key}>
+									<label className="col-sm-4 col-form-label" htmlFor={`team-strategy-${key}`}>
+										{label}
+									</label>
+									<div className="col-sm-7">
+										<input
+											className="form-range"
+											id={`team-strategy-${key}`}
+											type="range"
+											min={0}
+											max={100}
+											value={value}
+											aria-label={label}
+											onChange={(event) => {
+												const next = Number(event.target.value);
+												void toWorker("main", "updateTeamStrategy", {
+													tid,
+													threePointRate:
+										key === "threePointRate" ? next : t.threePointRate ?? 50,
+													defensiveAggressiveness:
+										key === "defensiveAggressiveness" ? next : t.defensiveAggressiveness ?? 50,
+													ballMovement:
+										key === "ballMovement" ? next : t.ballMovement ?? 50,
+													coachingQuality:
+										key === "coachingQuality" ? next : t.coachingQuality ?? 50,
+													discipline:
+										key === "discipline" ? next : t.discipline ?? 50,
+													development:
+										key === "development" ? next : t.development ?? 50,
+												});
+											}}
+										/>
+									</div>
+									<div className="col-sm-1 text-end tabular-nums">{value}</div>
+								</div>
+							);
+						})}
+					</div>
+				</div>
+			) : null}
+
+			{showSpectatorWarning ? (
+				<p className="alert alert-danger d-inline-block">
+					The AI will handle roster management in spectator mode.
+				</p>
+			) : null}
+
+			{activeTab === "roster" ? (
+			<DataTable
+				cols={cols}
+				defaultSort={bySport<SortBy | "disableSort">({
+					basketball: "disableSort",
+					default: [defaultSortCol, "asc"],
+				})}
+				defaultStickyCols={window.mobile ? 0 : __SPORT === "basketball" ? 2 : 1}
+				extraBulkActions={[
+					...(showRelease
+						? ([
+								{
+									onClick: async (selectedRows) => {
+										const pids = Array.from(selectedRows.map.values()).map(
+											(metadata) => {
+												return metadata.pid;
+											},
+										);
+										const response = await toWorker("main", "releasePlayer", {
+											pids,
+										});
+										if (typeof response === "string") {
+											showNotification({
+												type: "error",
+												text: response,
+											});
+										} else {
+											if (typeof response === "number") {
+												showUndoNotification({
+													actionName: "release",
+													undoKey: response,
+													title: `Released ${pids.length} ${helpers.plural("player", pids.length)}`,
+												});
+											}
+
+											// Clear because the selected players are no longer on this team!
+											selectedRows.clear();
+										}
+									},
+									text: "Release",
+									textLong: "Release players",
+								},
+							] as BulkAction<"player">[])
+						: []),
+					...(showTradeFor || showTradingBlock
+						? ([
+								{
+									onClick: (selectedRows) => {
+										let numUntradeable = 0;
+
+										const playersByPid = groupByUnique(players, "pid");
+										const pids = Array.from(selectedRows.map.values())
+											.map((metadata) => {
+												return metadata.pid;
+											})
+											.filter((pid) => {
+												if (playersByPid[pid]?.untradable) {
+													numUntradeable += 1;
+													return false;
+												}
+
+												return true;
+											});
+
+										if (numUntradeable > 0) {
+											showNotification({
+												type: "error",
+												text: `${numUntradeable} selected ${helpers.plural("player", numUntradeable)} ${helpers.plural("is", numUntradeable, "are")} currently untradeable!`,
+											});
+										}
+
+										if (showTradeFor) {
+											toWorker("actions", "tradeFor", {
+												otherDpids: [],
+												otherPids: pids,
+												tid,
+												userDpids: [],
+												userPids: [],
+											});
+										} else {
+											toWorker("actions", "addToTradingBlock", {
+												pids,
+											});
+										}
+									},
+									text: showTradeFor ? "Trade for" : "Trade away",
+									textLong: showTradeFor
+										? "Trade for players"
+										: "Trade away players",
+								},
+							] as BulkAction<"player">[])
+						: []),
+				]}
+				name="Roster"
+				rows={rows}
+				sortableRows={
+					editable
+						? {
+								highlightHandle: ({ index }) => index < numPlayersOnCourt,
+								onChange: async ({ oldIndex, newIndex }) => {
+									if (oldIndex === newIndex) {
+										return;
+									}
+									const pids = players.map((p) => p.pid);
+									const newSortedPids = arrayMove(pids, oldIndex, newIndex);
+									setSortedPids(newSortedPids);
+									await toWorker("main", "reorderRosterDrag", newSortedPids);
+								},
+								onSwap: async (index1, index2) => {
+									const player1 = players[index1];
+									const player2 = players[index2];
+									if (!player1 || !player2) {
+										throw new Error("Invalid index");
+									}
+									const newSortedPids = players.map((p) => p.pid);
+									newSortedPids[index1] = player2.pid;
+									newSortedPids[index2] = player1.pid;
+									setSortedPids(newSortedPids);
+									await toWorker("main", "reorderRosterDrag", newSortedPids);
+								},
+							}
+						: undefined
+				}
+			/>
+			) : null}
+		</>
+	);
+};
+
+export default Roster;

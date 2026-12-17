@@ -1,0 +1,103 @@
+import type { SeasonLeaders } from "../../../common/types.ts";
+
+export type BasketballStats = {
+	seasonLeaders: Record<number, Omit<SeasonLeaders, "season" | "ratingsFuzz">>;
+	stats: Record<
+		string,
+		{
+			season: number;
+			abbrev: string;
+			playoffs?: true;
+			jerseyNumber: string;
+			gp?: number;
+			gs?: number;
+			min?: number;
+			fg?: number;
+			fga?: number;
+			tp?: number;
+			tpa?: number;
+			ft?: number;
+			fta?: number;
+			orb?: number;
+			drb?: number;
+			ast?: number;
+			tov?: number;
+			stl?: number;
+			blk?: number;
+			pf?: number;
+			pts?: number;
+			per?: number;
+			astp?: number;
+			blkp?: number;
+			drbp?: number;
+			orbp?: number;
+			stlp?: number;
+			trbp?: number;
+			usgp?: number;
+			drtg?: number;
+			ortg?: number;
+			dws?: number;
+			ows?: number;
+			obpm?: number;
+			dbpm?: number;
+			vorp?: number;
+			fgAtRim?: number;
+			fgaAtRim?: number;
+			fgLowPost?: number;
+			fgaLowPost?: number;
+			fgMidRange?: number;
+			fgaMidRange?: number;
+			pm?: number;
+			ba?: number;
+			dd?: number;
+			td?: number;
+			qd?: number;
+			fxf?: number;
+			minAvailable?: number;
+			pm100?: number;
+			onOff100?: number;
+		}[]
+	>;
+};
+
+// Cache the promise rather than the result, so concurrent calls (like a prefetch followed by actually creating a league) only fetch once
+let cachedPromise: Promise<BasketballStats> | undefined;
+const loadData = () => {
+	if (!cachedPromise) {
+		cachedPromise = (async () => {
+			const urls = [
+				__JSON_URLS.realPlayerStats0,
+				__JSON_URLS.realPlayerStats1,
+				__JSON_URLS.realPlayerStats2,
+				__JSON_URLS.realPlayerStats3,
+			];
+			const shards = await Promise.all(
+				urls.map(async (url) => {
+					const response = await fetch(url);
+					if (!response.ok) {
+						throw new Error(`HTTP error ${response.status} loading ${url}`);
+					}
+					return (await response.json()) as Partial<BasketballStats>;
+				}),
+			);
+			const stats: BasketballStats["stats"] = {};
+			for (const shard of shards) {
+				Object.assign(stats, shard.stats);
+			}
+			const seasonLeaders = shards[0]?.seasonLeaders;
+			if (!seasonLeaders) {
+				throw new Error("Missing season leaders in real player stats shard 0");
+			}
+			return { seasonLeaders, stats };
+		})();
+
+		// Allow retrying after an error
+		cachedPromise.catch(() => {
+			cachedPromise = undefined;
+		});
+	}
+
+	return cachedPromise;
+};
+
+export default loadData;

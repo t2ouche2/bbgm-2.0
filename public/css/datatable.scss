@@ -1,0 +1,138 @@
+.datatable-perpage {
+	label {
+		font-weight: normal;
+		text-align: left;
+	}
+
+	select {
+		display: inline-block;
+		width: 50px;
+	}
+}
+
+.datatable-search {
+	max-width: 200px;
+}
+@include media-breakpoint-down(sm) {
+	.datatable-search {
+		max-width: 158px;
+	}
+}
+
+.datatable-filter-input {
+	background-color: $white;
+	color: $black;
+	border: 1px solid $gray-400;
+	font-weight: normal;
+	font-size: 12px;
+	// Fill the column, but don't make it wider. width: 100% would fill the column too, but the column would also be at least as wide as the default width of a text input (about 20 characters), which would make the table much wider when filters are shown.
+	min-width: 100%;
+	width: 0;
+}
+
+// Without this, these buttons appear on top of notification bubbles. Bootstrap docs say the z-index here is just for handling border overlaps, meh whatever.
+.page-item.active .page-link,
+.page-item .page-link {
+	z-index: inherit;
+}
+
+// Not sure why this is needed, it should do this by default!
+.page-item.active .page-link:hover {
+	color: $white;
+}
+
+.fix-margin-pagination {
+	margin-bottom: 8px !important;
+}
+
+table.table {
+	thead {
+		.sorting,
+		.sorting_asc,
+		.sorting_desc {
+			cursor: pointer;
+			user-select: none;
+		}
+	}
+
+	.sorting {
+		background-color: $white !important;
+	}
+
+	.sorting_highlight {
+		background-color: $sorting-highlight-bg !important;
+	}
+}
+
+// Table cell highlighted for something done in God Mode, like a season with rerolled progs. This selector is more specific than .sorting_highlight above, so it still shows in the sorted column.
+table.table td.god-mode {
+	background-color: $purple !important;
+
+	a {
+		color: $white;
+	}
+}
+
+// Set by getColAlignClass. Not !important (unlike Bootstrap's .text-end), so a cell's own text alignment class can override it
+.cell-align-center {
+	text-align: center;
+}
+.cell-align-right {
+	text-align: right;
+}
+
+// Sort order arrow below the label of a sortable column header, see SortableHeaderLabel. It's absolutely positioned in the space under the text, so showing or hiding it never changes the width of a column.
+$sort-arrow-half-width: 4px;
+$sort-arrow-height: 4px;
+.sortable-header-label {
+	position: relative;
+
+	&::after {
+		content: "";
+		position: absolute;
+		left: 50%;
+		bottom: -($sort-arrow-height + 1px);
+		transform: translateX(-50%);
+		border-left: $sort-arrow-half-width solid transparent;
+		border-right: $sort-arrow-half-width solid transparent;
+	}
+
+	&[data-sort-order="asc"]::after {
+		border-bottom: $sort-arrow-height solid currentColor;
+	}
+
+	&[data-sort-order="desc"]::after {
+		border-top: $sort-arrow-height solid currentColor;
+	}
+}
+
+// On an unsorted column, the arrow shows the order a click would sort by, faded, and only on hover or keyboard focus to reduce clutter
+table.table thead th.sorting {
+	.sortable-header-label::after {
+		opacity: 0.5;
+	}
+
+	&:not(:hover, :focus-visible) .sortable-header-label::after {
+		display: none;
+	}
+}
+
+// Use this on a DataTable if you want to ignore the ... menu on the right because if there's nothing else on the left part (no other controls, no title) then it looks like an extra gap. Sometimes you can achieve the same result just by not having a bottom margin on the element above the table, but sometimes you want things to come down even further.
+.datatable-negative-margin-top {
+	// Keep in sync with minHeight in DataTable/index.tsx
+	margin-top: -35px;
+}
+
+// Hidden rows that only affect column widths, see SizerRows.tsx. Zero height rather than visibility: collapse, which Safari does not support for table rows
+table.table .datatable-sizer-row {
+	visibility: hidden;
+	> td {
+		border-width: 0;
+		padding-bottom: 0;
+		padding-top: 0;
+		> div {
+			height: 0;
+			overflow: hidden;
+		}
+	}
+}

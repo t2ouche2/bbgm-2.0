@@ -1,0 +1,3 @@
+name = "bbgm-custom"
+pages_build_output_dir = "./build"
+compatibility_date = "2026-12-16"
